@@ -93,6 +93,26 @@
 
 <div class="card">
   <h2>الفولدرات</h2>
+  <div class="row" style="margin-top:0">
+    <input type="text" id="fSearch" placeholder="بحث بالاسم" style="flex:2;min-width:140px">
+    <select id="fFilter" style="flex:1;min-width:120px">
+      <option value="all">الكل</option><option value="pending">مستني</option><option value="retry">هيحاول تاني</option>
+      <option value="attention">محتاج تدخل</option><option value="done">اترفع</option>
+    </select>
+  </div>
+  <div class="row">
+    <button class="sec sm" id="selAll">اختار كل المعروض</button>
+    <button class="sec sm" id="selNone">إلغاء الاختيار</button>
+    <span class="small" id="selCount" style="align-self:center">مفيش اختيار</span>
+  </div>
+  <div class="row" id="bulkBar">
+    <button class="sm" data-bulk="upload_now">ارفعهم دلوقتي</button>
+    <button class="sec sm" data-bulk="prioritize">قدّمهم</button>
+    <button class="sec sm" data-bulk="retry">حاول تاني</button>
+    <button class="danger sm" data-bulk="reupload">إعادة رفع</button>
+    <button class="danger sm" data-bulk="remove">شيلهم من الطابور</button>
+  </div>
+  <div id="bulkMsg" class="small"></div>
   <div id="folders" class="small">—</div>
 </div>
 
@@ -323,10 +343,33 @@
 
     // folders
     const order = { attention: 0, retry: 1, pending: 2, done: 3 };
-    const fl = ((st && st.folders) || []).slice().sort((a, b) => order[a.status] - order[b.status]);
+    lastFl = ((st && st.folders) || []).slice().sort((a, b) => order[a.status] - order[b.status]);
+    lastSt = st;
+    for (const id of Array.from(sel)) if (!lastFl.some(f => f.id === id)) sel.delete(id);
+    renderFolders();
+
+    // all folders that are still waiting, grouped by planned run
+    const sim = st && st._sim;
+    if (!sim) { $("projection").textContent = "—"; }
+    else {
+      const parts = sim.runs.map((r, i) => `<div class="item"><div class="name">${i === 0 ? "التشغيل الجاي" : "بعده"} · ${esc(fmt(r.when.toISOString()))} <span class="meta">(${r.folders.length} فيديو)</span></div>` +
+        r.folders.map(f => `<div class="meta">• ${esc(f.name)}${sizeTxt(f) ? " — " + esc(sizeTxt(f)) : ""}</div>`).join("") + `</div>`);
+      if (sim.unscheduled.length) parts.push(`<div class="item"><div class="name">مفيش ميعاد قريب</div>${sim.unscheduled.map(f => `<div class="meta">• ${esc(f.name)}</div>`).join("")}</div>`);
+      if (sim.unknown.length) parts.push(`<div class="item"><div class="name">لسه ما اتقيّمتش</div><div class="meta">دوس Dry run عشان يتحسب حجمها وميعادها.</div>${sim.unknown.map(f => `<div class="meta">• ${esc(f.name)}</div>`).join("")}</div>`);
+      $("projection").innerHTML = parts.length ? parts.join("") : "مفيش حاجة مستنية.";
+    }
+  }
+
+  let lastFl = [], lastSt = null, shown = [];
+  const sel = new Set();
+  function updSel() { $("selCount").textContent = sel.size ? `مختار ${sel.size} فولدر` : "مفيش اختيار"; }
+  function renderFolders() {
     const LBL = { done: ["اترفع (Private)", "b-done"], pending: ["مستني", ""], retry: ["هيحاول تاني", "b-retry"], attention: ["محتاج تدخل", "b-attention"] };
     const KIND = { video: "فيديو", audio_image: "صوت + صورة" };
-    $("folders").innerHTML = fl.length ? fl.map(f => {
+    const q = ($("fSearch").value || "").trim().toLowerCase(), flt = $("fFilter").value;
+    shown = lastFl.filter(f => (flt === "all" || f.status === flt) && (!q || String(f.name).toLowerCase().includes(q)));
+    const st = lastSt;
+    $("folders").innerHTML = shown.length ? shown.map(f => {
       const yt = safeYt(f.videoUrl);
       let meta = [];
       if (f.kind && KIND[f.kind]) meta.push(KIND[f.kind]);
@@ -342,23 +385,44 @@
       if (f.status === "attention" || f.status === "retry") btns.push(["retry", "حاول تاني دلوقتي", ""], ["remove", "شيله من الطابور", "danger"]);
       if (f.status === "pending") btns.push(["upload_now", "ارفعه دلوقتي", ""], ["prioritize", "قدّمه", "sec"], ["remove", "شيله", "danger"]);
       if (f.status === "done") btns.push(["reupload", "إعادة رفع", "danger"]);
-      return `<div class="item"><div class="top"><div class="name">${esc(f.name)}</div><span class="badge ${LBL[f.status][1]}">${LBL[f.status][0]}</span></div>
+      return `<div class="item"><div class="top"><label class="pick"><input type="checkbox" data-sel="${esc(f.id)}"${sel.has(f.id) ? " checked" : ""}></label><div class="name">${esc(f.name)}</div><span class="badge ${LBL[f.status][1]}">${LBL[f.status][0]}</span></div>
         <div class="meta">${esc(meta.join(" · "))}${yt ? ` · <a href="${esc(yt)}" target="_blank" rel="noopener">فتح الفيديو</a>` : ""}</div>
         ${f.lastError && f.status !== "done" ? `<div class="meta b-attention">${esc(f.lastStage ? f.lastStage + ": " : "")}${esc(f.lastError)}</div>` : ""}
         <div class="row" style="margin-top:6px">${btns.map(b => `<button class="${b[2] || ""} sm" data-act="${b[0]}" data-id="${esc(f.id)}" data-name="${esc(f.name)}">${b[1]}</button>`).join("")}</div></div>`;
-    }).join("") : "الطابور فاضي. ضيف فولدرات من تحت.";
+    }).join("") : (lastFl.length ? "مفيش نتايج بالفلتر ده." : "الطابور فاضي. ضيف فولدرات من تحت.");
+    updSel();
 
-    // all folders that are still waiting, grouped by planned run
-    const sim = st && st._sim;
-    if (!sim) { $("projection").textContent = "—"; }
-    else {
-      const parts = sim.runs.map((r, i) => `<div class="item"><div class="name">${i === 0 ? "التشغيل الجاي" : "بعده"} · ${esc(fmt(r.when.toISOString()))} <span class="meta">(${r.folders.length} فيديو)</span></div>` +
-        r.folders.map(f => `<div class="meta">• ${esc(f.name)}${sizeTxt(f) ? " — " + esc(sizeTxt(f)) : ""}</div>`).join("") + `</div>`);
-      if (sim.unscheduled.length) parts.push(`<div class="item"><div class="name">مفيش ميعاد قريب</div>${sim.unscheduled.map(f => `<div class="meta">• ${esc(f.name)}</div>`).join("")}</div>`);
-      if (sim.unknown.length) parts.push(`<div class="item"><div class="name">لسه ما اتقيّمتش</div><div class="meta">دوس Dry run عشان يتحسب حجمها وميعادها.</div>${sim.unknown.map(f => `<div class="meta">• ${esc(f.name)}</div>`).join("")}</div>`);
-      $("projection").innerHTML = parts.length ? parts.join("") : "مفيش حاجة مستنية.";
-    }
   }
+
+  $("folders").addEventListener("change", e => {
+    const c = e.target.closest("input[data-sel]"); if (!c) return;
+    c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); updSel();
+  });
+  $("fSearch").addEventListener("input", renderFolders);
+  $("fFilter").addEventListener("change", renderFolders);
+  $("selAll").onclick = () => { shown.forEach(f => sel.add(f.id)); renderFolders(); };
+  $("selNone").onclick = () => { sel.clear(); renderFolders(); };
+  const APPLIES = { upload_now: ["pending", "retry", "attention"], prioritize: ["pending", "retry"], retry: ["retry", "attention"], reupload: ["done"], remove: ["pending", "retry", "attention"] };
+  const VERB = { upload_now: "رفع دلوقتي", prioritize: "تقديم", retry: "محاولة تاني", reupload: "إعادة رفع", remove: "شيل من الطابور" };
+  $("bulkBar").addEventListener("click", async e => {
+    const b = e.target.closest("button[data-bulk]"); if (!b) return;
+    const act = b.dataset.bulk;
+    const picked = lastFl.filter(f => sel.has(f.id));
+    if (!picked.length) { say("اختار فولدر واحد على الأقل الأول.", false); return; }
+    const ok = picked.filter(f => APPLIES[act].includes(f.status)), skipped = picked.length - ok.length;
+    if (!ok.length) { say(`الأمر "${VERB[act]}" مش بينفع على الفولدرات المختارة (حالتها مش مناسبة).`, false); return; }
+    if (ok.length > 400) { say("اختار 400 فولدر أو أقل في المرة.", false); return; }
+    let m = `${VERB[act]}: ${ok.length} فولدر${skipped ? ` (هنتخطى ${skipped} حالتهم مش مناسبة)` : ""}؟`;
+    if (act === "reupload") m += "\nلازم تكون مسحت/غيرت اسم الفيديوهات القديمة على اليوتيوب، وإلا الـ workflow هيتخطاها لأن العنوان موجود.";
+    if (!confirm(m)) return;
+    document.querySelectorAll("#bulkBar button").forEach(x => x.disabled = true);
+    try {
+      await dispatch({ action: act, arg: ok.map(f => f.id).join(",") });
+      sel.clear(); say(`اتبعت أمر واحد لـ ${ok.length} فولدر. هيتنفذ خلال دقيقة تقريباً، والتشغيلات هتتحدث.`, true); setTimeout(refresh, 8000);
+      renderFolders();
+    } catch (err) { say(err.message, false); }
+    document.querySelectorAll("#bulkBar button").forEach(x => x.disabled = false);
+  });
 
   $("folders").addEventListener("click", async e => {
     const b = e.target.closest("button[data-act]"); if (!b) return;
